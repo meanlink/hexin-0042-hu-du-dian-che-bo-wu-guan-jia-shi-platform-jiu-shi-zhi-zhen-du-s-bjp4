@@ -40,7 +40,7 @@ docker compose exec -T backend python -m scripts.seed_demo
 
 ## 模型
 
-用 scikit-learn IsotonicRegression 分别拟合相同网格的顺逆曲线。定位销权重 3，照片 1，拟合为随转速不降的加权平方误差最小值。在公共节点检查最大绝对回差，超过该表限制或加权角度均方根误差超过 2.5°时要求调整。盲点从未用于拟合的两个相邻转速区间中取整数中点，再对各方向线性插值。见证输入中每个方向必须在预测 ±2° 内，且实测双向差仍符合该表限制。两个盲点要一起提交，避免先提交一个点回看预期后再填另一点。数据、方向、版本及卡片关联使结果可追溯。
+用 scikit-learn IsotonicRegression 分别拟合相同网格的顺逆曲线。定位销权重 3，照片 1，拟合为随转速不降的加权平方误差最小值。在公共节点检查最大绝对回差，超过该表限制或加权角度均方根误差超过 2.5°时要求调整。盲点转速只从表内 `1..top_rpm` 的整数转速中挑选，且必须未在同次标定的任何历次测绘批次和任何已发卡（含 failed/invalid 卡）中出现过；按空闲整数集的下/上三分之一位各取一点，再对现行拟合曲线线性插值，凑不齐两点即停签（409 且不建卡）。盲验失败可沿用同一现行拟合另领两点，新卡占用的转速不与历次测绘或历史卡重叠；发卡请求在该拟合尚有未交卡时重试，返回原卡，回执丢失也不重复占点。领卡与补测在会话行锁上串行：补测批次只要包含任一已发卡转速就整批退回（不写入读数、版本不前进）；补测成功后该会话所有未交卡置为 `invalid`，迟到观测随卡归档（`archived_at`）留档但不再参与判定。刻度清单接口只认当前修订拟合下 `state='passed'` 的卡。交卷前卡面（发卡与查卡响应）只给转速，不含预测角度。见证输入中每个方向必须在预测 ±2° 内，且实测双向差仍符合该表限制。两个盲点要一起提交，避免先提交一个点回看预期后再填另一点。数据、方向、版本及卡片关联使结果可追溯。
 
 | 接口 | 用途 |
 |---|---|
@@ -51,6 +51,6 @@ docker compose exec -T backend python -m scripts.seed_demo
 | `POST /dial-sessions/{id}/blind-card`、`POST /blind-cards/{id}/observations` | 双方向的盲点见证 |
 | `GET /dial-sessions/{id}/scale-sheet` | 签发后取对照刻度 |
 
-角色位置为 `core/access.py`、`migrations/001_core.sql`、`scripts/seed_demo.py` 和各路由。测量方向和来源见 `domain/contracts.py` 与 `migrations/020_directional_readings.sql`。拟合、盲卡及档案状态定义见 `migrations/010_dial_registry.sql`、`030_isotonic_results.sql`、`040_blind_witness.sql` 及 `domain/analyses.py`、`domain/witness.py`。
+角色位置为 `core/access.py`、`migrations/001_core.sql`、`scripts/seed_demo.py` 和各路由。测量方向和来源见 `domain/contracts.py` 与 `migrations/020_directional_readings.sql`。拟合、盲卡及档案状态定义见 `migrations/010_dial_registry.sql`、`030_isotonic_results.sql`、`040_blind_witness.sql`、`050_blind_card_lifecycle.sql` 及 `domain/analyses.py`、`domain/witness.py`、`domain/blind_store.py`。
 
 五服务为 Nginx API 网关、FastAPI 后端、Python worker、PostgreSQL 16 与 Redis。领域实现位于 `backend/domain/`，持久化约束位于 `backend/migrations/`。本地修改后可重建 Compose；`docker compose down -v --remove-orphans` 清除演示数据。MIT License。

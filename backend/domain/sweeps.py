@@ -1,6 +1,6 @@
 from core.errors import DomainError
 
-from domain import registry
+from domain import blind_store, registry
 
 
 def record(conn, session_id, direction, sweep):
@@ -18,6 +18,19 @@ def record(conn, session_id, direction, sweep):
     if any(row.angle_deg > current["sweep_deg"] for row in sweep.points):
         raise DomainError(422, "A measured needle angle exceeds the face arc")
 
+    # A supplementary batch may never measure a speed that any card has occupied:
+    # the blind speeds must stay outside the survey grid forever. The check runs
+    # under the session lock, so it is linearized against card issuance; a collision
+    # rejects the ENTIRE batch (nothing is inserted and the revision does not move).
+    occupied = blind_store.card_used_rpms(conn, session_id)
+    collided = sorted(set(values) & occupied)
+    if collided:
+        raise DomainError(
+            409,
+            "Whole batch returned: these speeds were already assigned to a blind card: "
+            + ", ".join(str(rpm) for rpm in collided),
+        )
+
     revision = current["revision"] + 1
     sweep_id = conn.execute(
         "INSERT INTO sweep_sets(session_id,revision,direction,asset_note) VALUES (%s,%s,%s,%s) RETURNING id",
@@ -27,7 +40,11 @@ def record(conn, session_id, direction, sweep):
         cursor.executemany("INSERT INTO sweep_readings(set_id,rpm,angle_deg,source) VALUES (%s,%s,%s,%s)",
                            [(sweep_id, p.rpm, p.angle_deg, p.source) for p in sweep.points])
     conn.execute("UPDATE dial_sessions SET revision=%s WHERE id=%s", (revision, session_id))
-    return {"set_id": sweep_id, "revision": revision, "direction": direction, "count": len(sweep.points)}
+    # The staircase changed: every still-unsubmitted card of this calibration is dead;
+    # a later observation on it is archived with the card instead of being graded.
+    invalidated = blind_store.invalidate_open(conn, session_id)
+    return {"set_id": sweep_id, "revision": revision, "direction": direction,
+            "count": len(sweep.points), "invalidated_cards": invalidated}
 
 
 def at_revision(conn, session_id, revision):
